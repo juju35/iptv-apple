@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.0
+
+### Changed
+- Apple TV, Films et Séries : les listes passent dans une colonne à gauche des affiches, comme dans Direct, à la
+  place du bandeau de catégories au-dessus de la grille.
+
+### Fixed
+- Apple TV, Films : une liste choisie, la flèche bas restait bloquée sur le bandeau de catégories et n'atteignait
+  pas les affiches.
+
 ## 1.17.2
 
 ### Fixed

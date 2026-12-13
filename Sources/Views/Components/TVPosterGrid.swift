@@ -7,7 +7,7 @@ import UIKit
 /// `PosterCard` (same size, look and focus as Home's rows; the system's `TVPosterView` drew them larger).
 /// Continue Watching and Favorites are horizontal sections of the same collection view (a hosted SwiftUI
 /// header couldn't size itself).
-struct TVPosterGrid<Chips: View>: UIViewControllerRepresentable {
+struct TVPosterGrid: UIViewControllerRepresentable {
     @EnvironmentObject private var store: AppStore
     let items: [MediaItem]
     let continueWatching: [ContinueWatchingEntry]
@@ -15,7 +15,6 @@ struct TVPosterGrid<Chips: View>: UIViewControllerRepresentable {
     let onSelect: (MediaItem) -> Void
     /// "See All" at the end of Continue Watching or My List (their first six only, as on Home).
     let onSeeAll: (TVPosterGridController.Section) -> Void
-    @ViewBuilder let chips: () -> Chips
 
     func makeUIViewController(context: Context) -> TVPosterGridController {
         TVPosterGridController()
@@ -27,8 +26,7 @@ struct TVPosterGrid<Chips: View>: UIViewControllerRepresentable {
         controller.store = store
         // A hosting configuration doesn't inherit the environment: hand the store over.
         controller.update(.init(items: items, continueWatching: continueWatching, favorites: favorites,
-                                favoriteIDs: Set(store.favoriteIDs)),
-                          chips: AnyView(chips().environmentObject(store)))
+                                favoriteIDs: Set(store.favoriteIDs)))
     }
 }
 
@@ -41,7 +39,7 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         var favoriteIDs: Set<String> = []
     }
 
-    enum Section: Int, Hashable { case chips, continueWatching, favorites, posters }
+    enum Section: Int, Hashable { case continueWatching, favorites, posters }
     private struct Row: Hashable {
         let section: Section
         let id: String
@@ -55,13 +53,11 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     private var content = Content()
     private var itemsByID: [String: MediaItem] = [:]
     private var progressByID: [String: PlaybackProgress] = [:]
-    private var chips = AnyView(EmptyView())
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Row>!
 
     private static let posterSize = CGSize(width: Theme.posterWidth, height: Theme.posterWidth / Theme.posterAspect)
     private static let titleKind = "title"
-    private static let chipsRow = Row(section: .chips, id: "chips")
     /// The "See All" tile's id in a row (not an item id: those are `<provider>-<kind>-<id>`).
     private static let seeAllID = "#see-all"
     /// Titles shown in Continue Watching and My List before the "See All" tile.
@@ -74,17 +70,23 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.prefetchDataSource = self
-        collectionView.remembersLastFocusedIndexPath = true
+        // No memory of the last focused position: after a list replaced the whole catalog it pointed at a poster
+        // that was gone, and the focus no longer entered the grid.
+        collectionView.remembersLastFocusedIndexPath = false
         view.addSubview(collectionView)
 
-        let chipsRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { [weak self] cell, _, _ in
-            guard let self else { return }
-            cell.contentConfiguration = UIHostingConfiguration { self.chips }.margins(.all, 0)
-        }
+        // The cells take the focus themselves, the UIKit way: SwiftUI buttons inside them lost it each time a
+        // list rebuilt the grid (the focus no longer entered it). Their look follows the cell's focus.
         let posterRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { [weak self] cell, _, row in
-            guard let self, let store else { return }
-            cell.contentConfiguration = UIHostingConfiguration { self.poster(for: row).environmentObject(store) }
+            cell.configurationUpdateHandler = { [weak self] cell, state in
+                guard let self, let store else { return }
+                cell.layer.zPosition = state.isFocused ? 1 : 0
+                cell.contentConfiguration = UIHostingConfiguration {
+                    self.poster(for: row, isFocused: state.isFocused).environmentObject(store)
+                }
                 .margins(.all, 0)
+            }
+            cell.setNeedsUpdateConfiguration()
         }
         let titleRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
             elementKind: Self.titleKind
@@ -98,19 +100,15 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
             .margins(.all, 0)
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, row in
-            if row.section == .chips {
-                return view.dequeueConfiguredReusableCell(using: chipsRegistration, for: indexPath, item: row)
-            }
-            return view.dequeueConfiguredReusableCell(using: posterRegistration, for: indexPath, item: row)
+            view.dequeueConfiguredReusableCell(using: posterRegistration, for: indexPath, item: row)
         }
         dataSource.supplementaryViewProvider = { view, _, indexPath in
             view.dequeueConfiguredReusableSupplementary(using: titleRegistration, for: indexPath)
         }
     }
 
-    func update(_ new: Content, chips: AnyView) {
+    func update(_ new: Content) {
         loadViewIfNeeded()
-        self.chips = chips
         let old = content
         content = new
         for item in new.items + new.favorites + new.continueWatching.map(\.item) {
@@ -126,35 +124,34 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
             || new.favorites.map(\.id) != old.favorites.map(\.id)
         if structureChanged {
             snapshot = NSDiffableDataSourceSnapshot()
-            snapshot.appendSections([.chips])
-            snapshot.appendItems([Self.chipsRow])
             append(new.continueWatching.map(\.item.id), to: .continueWatching, seeAll: true, in: &snapshot)
             append(new.favorites.map(\.id), to: .favorites, seeAll: true, in: &snapshot)
             append(new.items.map(\.id), to: .posters, in: &snapshot)
-        } else {
-            if new.favoriteIDs != old.favoriteIDs {
-                snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { $0.section != .chips })
-            }
-            // The chips follow their selection.
-            snapshot.reconfigureItems([Self.chipsRow])
+        } else if new.favoriteIDs != old.favoriteIDs {
+            snapshot.reconfigureItems(snapshot.itemIdentifiers)
         }
         dataSource.apply(snapshot, animatingDifferences: false)
+        // Another list (or search): back to the top of the grid.
+        if !old.items.isEmpty, new.items.map(\.id) != old.items.map(\.id) {
+            collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        }
     }
 
-    /// Home's poster (or "See All" tile) for a row, as a SwiftUI button that takes the focus itself.
+    /// Home's poster (or the "See All" tile) for a row, lifted while its cell has the focus.
     @ViewBuilder
-    private func poster(for row: Row) -> some View {
-        if row.id == Self.seeAllID {
-            SeeAllTile(width: Self.posterSize.width) { [weak self] in self?.onSeeAll(row.section) }
-        } else if let item = itemsByID[row.id] {
-            let progress = row.section == .continueWatching ? progressByID[row.id] : nil
-            Button { [weak self] in self?.onSelect(item) } label: {
+    private func poster(for row: Row, isFocused: Bool) -> some View {
+        Group {
+            if row.id == Self.seeAllID {
+                GridSeeAllTile(width: Self.posterSize.width)
+            } else if let item = itemsByID[row.id] {
+                let progress = row.section == .continueWatching ? progressByID[row.id] : nil
                 PosterCard(item: item, progress: progress?.fraction, subtitle: progress?.episodeLabel,
                            width: Self.posterSize.width)
             }
-            .lockupButtonStyle()
-            .favoriteContextMenu(item, inContinueWatching: row.section == .continueWatching)
         }
+        .scaleEffect(isFocused ? 1.1 : 1)
+        .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: isFocused ? 18 : 0, y: isFocused ? 12 : 0)
+        .animation(.easeOut(duration: 0.18), value: isFocused)
     }
 
     private func append(_ ids: [String], to section: Section, seeAll: Bool = false,
@@ -176,7 +173,6 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         configuration.interSectionSpacing = 50
         return UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             switch self?.dataSource.sectionIdentifier(for: index) {
-            case .chips: Self.chipsSection()
             case .continueWatching, .favorites: Self.rowSection()
             default: Self.gridSection(width: environment.container.effectiveContentSize.width)
             }
@@ -186,13 +182,6 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     private static let inset: CGFloat = 40
     private static var cellSize: NSCollectionLayoutSize {
         .init(widthDimension: .absolute(posterSize.width), heightDimension: .absolute(posterSize.height + 90))
-    }
-
-    private static func chipsSection() -> NSCollectionLayoutSection {
-        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(110))
-        let section = NSCollectionLayoutSection(group: .horizontal(layoutSize: size, subitems: [.init(layoutSize: size)]))
-        section.contentInsets.top = 20
-        return section
     }
 
     /// Continue Watching and Favorites: one horizontal row under a title.
@@ -224,7 +213,7 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     }
 
     private func item(at indexPath: IndexPath) -> MediaItem? {
-        guard let row = dataSource.itemIdentifier(for: indexPath), row.section != .chips,
+        guard let row = dataSource.itemIdentifier(for: indexPath),
               let item = itemsByID[row.id] else { return nil }
         return item
     }
@@ -232,14 +221,66 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     // MARK: UICollectionViewDelegate
 
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
-        // The hosted SwiftUI buttons (chips, posters) take the focus, not their cells.
-        false
+        true
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard let row = dataSource.itemIdentifier(for: indexPath) else { return }
+        if row.id == Self.seeAllID {
+            onSeeAll(row.section)
+        } else if let item = itemsByID[row.id] {
+            onSelect(item)
+        }
+    }
+
+    /// Long press: add to / remove from My List, and in Continue Watching, drop the title from it.
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let path = indexPaths.first, let row = dataSource.itemIdentifier(for: path), row.id != Self.seeAllID,
+              let item = itemsByID[row.id], let store else { return nil }
+        return UIContextMenuConfiguration(actionProvider: { _ in
+            let isFavorite = store.isFavorite(item)
+            var actions = [
+                UIAction(title: isFavorite ? String(localized: "Remove from My List") : String(localized: "Add to My List"),
+                         image: UIImage(systemName: isFavorite ? "checkmark" : "plus")) { _ in
+                    store.toggleFavorite(item)
+                },
+            ]
+            if row.section == .continueWatching {
+                actions.append(UIAction(title: String(localized: "Remove from Continue Watching"),
+                                        image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { _ in
+                    store.removeFromContinueWatching(item)
+                })
+            }
+            return UIMenu(children: actions)
+        })
     }
 
     // MARK: Prefetching
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         ImageLoader.shared.prefetch(indexPaths.compactMap { item(at: $0)?.posterURL })
+    }
+}
+
+/// The "See All" tile drawn for a grid cell, which takes the focus itself (`SeeAllTile` is a button).
+private struct GridSeeAllTile: View {
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Theme.accent.opacity(0.55), Theme.surface],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(spacing: 14) {
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: width * 0.2))
+                Text("See All")
+                    .font(.callout.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+        }
+        .frame(width: width, height: width / Theme.posterAspect)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardCornerRadius, style: .continuous))
     }
 }
 
