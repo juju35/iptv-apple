@@ -129,7 +129,7 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
             // Always the same sections, Continue Watching and My List left empty in a list: removing those sideways
             // rows (Movies, where they had titles) left the focus stuck on the chips, down no longer reached the posters.
             snapshot.appendSections([.chips, .continueWatching, .favorites, .posters])
-            snapshot.appendItems([Self.chipsRow])
+            snapshot.appendItems([Self.chipsRow], toSection: .chips)
             append(new.continueWatching.map(\.item.id), to: .continueWatching, seeAll: true, in: &snapshot)
             append(new.favorites.map(\.id), to: .favorites, seeAll: true, in: &snapshot)
             append(new.items.map(\.id), to: .posters, in: &snapshot)
@@ -167,7 +167,7 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         var unique = ids.filter { seen.insert($0).inserted }
         // Only for a row longer than what it shows.
         if seeAll, unique.count > Self.rowLimit { unique = Array(unique.prefix(Self.rowLimit)) + [Self.seeAllID] }
-        snapshot.appendItems(unique.map { Row(section: section, id: $0) })
+        snapshot.appendItems(unique.map { Row(section: section, id: $0) }, toSection: section)
     }
 
     // MARK: Layout
