@@ -75,10 +75,18 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         collectionView.remembersLastFocusedIndexPath = false
         view.addSubview(collectionView)
 
+        // The cells take the focus themselves, the UIKit way: SwiftUI buttons inside them lost it each time a
+        // list rebuilt the grid (the focus no longer entered it). Their look follows the cell's focus.
         let posterRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { [weak self] cell, _, row in
-            guard let self, let store else { return }
-            cell.contentConfiguration = UIHostingConfiguration { self.poster(for: row).environmentObject(store) }
+            cell.configurationUpdateHandler = { [weak self] cell, state in
+                guard let self, let store else { return }
+                cell.layer.zPosition = state.isFocused ? 1 : 0
+                cell.contentConfiguration = UIHostingConfiguration {
+                    self.poster(for: row, isFocused: state.isFocused).environmentObject(store)
+                }
                 .margins(.all, 0)
+            }
+            cell.setNeedsUpdateConfiguration()
         }
         let titleRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
             elementKind: Self.titleKind
@@ -92,7 +100,7 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
             .margins(.all, 0)
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, row in
-             view.dequeueConfiguredReusableCell(using: posterRegistration, for: indexPath, item: row)
+            view.dequeueConfiguredReusableCell(using: posterRegistration, for: indexPath, item: row)
         }
         dataSource.supplementaryViewProvider = { view, _, indexPath in
             view.dequeueConfiguredReusableSupplementary(using: titleRegistration, for: indexPath)
@@ -125,20 +133,21 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         dataSource.apply(snapshot, animatingDifferences: false)
     }
 
-    /// Home's poster (or "See All" tile) for a row, as a SwiftUI button that takes the focus itself.
+    /// Home's poster (or the "See All" tile) for a row, lifted while its cell has the focus.
     @ViewBuilder
-    private func poster(for row: Row) -> some View {
-        if row.id == Self.seeAllID {
-            SeeAllTile(width: Self.posterSize.width) { [weak self] in self?.onSeeAll(row.section) }
-        } else if let item = itemsByID[row.id] {
-            let progress = row.section == .continueWatching ? progressByID[row.id] : nil
-            Button { [weak self] in self?.onSelect(item) } label: {
+    private func poster(for row: Row, isFocused: Bool) -> some View {
+        Group {
+            if row.id == Self.seeAllID {
+                GridSeeAllTile(width: Self.posterSize.width)
+            } else if let item = itemsByID[row.id] {
+                let progress = row.section == .continueWatching ? progressByID[row.id] : nil
                 PosterCard(item: item, progress: progress?.fraction, subtitle: progress?.episodeLabel,
                            width: Self.posterSize.width)
             }
-            .lockupButtonStyle()
-            .favoriteContextMenu(item, inContinueWatching: row.section == .continueWatching)
         }
+        .scaleEffect(isFocused ? 1.1 : 1)
+        .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: isFocused ? 18 : 0, y: isFocused ? 12 : 0)
+        .animation(.easeOut(duration: 0.18), value: isFocused)
     }
 
     private func append(_ ids: [String], to section: Section, seeAll: Bool = false,
@@ -208,14 +217,66 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     // MARK: UICollectionViewDelegate
 
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
-        // The hosted SwiftUI posters take the focus, not their cells.
-        false
+        true
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard let row = dataSource.itemIdentifier(for: indexPath) else { return }
+        if row.id == Self.seeAllID {
+            onSeeAll(row.section)
+        } else if let item = itemsByID[row.id] {
+            onSelect(item)
+        }
+    }
+
+    /// Long press: add to / remove from My List, and in Continue Watching, drop the title from it.
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let path = indexPaths.first, let row = dataSource.itemIdentifier(for: path), row.id != Self.seeAllID,
+              let item = itemsByID[row.id], let store else { return nil }
+        return UIContextMenuConfiguration(actionProvider: { _ in
+            let isFavorite = store.isFavorite(item)
+            var actions = [
+                UIAction(title: isFavorite ? String(localized: "Remove from My List") : String(localized: "Add to My List"),
+                         image: UIImage(systemName: isFavorite ? "checkmark" : "plus")) { _ in
+                    store.toggleFavorite(item)
+                },
+            ]
+            if row.section == .continueWatching {
+                actions.append(UIAction(title: String(localized: "Remove from Continue Watching"),
+                                        image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { _ in
+                    store.removeFromContinueWatching(item)
+                })
+            }
+            return UIMenu(children: actions)
+        })
     }
 
     // MARK: Prefetching
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         ImageLoader.shared.prefetch(indexPaths.compactMap { item(at: $0)?.posterURL })
+    }
+}
+
+/// The "See All" tile drawn for a grid cell, which takes the focus itself (`SeeAllTile` is a button).
+private struct GridSeeAllTile: View {
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Theme.accent.opacity(0.55), Theme.surface],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(spacing: 14) {
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: width * 0.2))
+                Text("See All")
+                    .font(.callout.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+        }
+        .frame(width: width, height: width / Theme.posterAspect)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardCornerRadius, style: .continuous))
     }
 }
 
