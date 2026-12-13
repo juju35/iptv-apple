@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.3
+
+### Fixed
+- Apple TV, Films : dans une liste (une catégorie choisie), la flèche bas restait bloquée sur les catégories et
+  n'atteignait pas les affiches. Elle mène maintenant à l'affiche la plus proche en dessous, dans Films comme dans
+  Séries.
+
 ## 1.17.2
 
 ### Fixed

@@ -58,6 +58,9 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     private var chips = AnyView(EmptyView())
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Row>!
+    /// Under the chips, on while they have the focus: down leads to the nearest poster of the next section. In a
+    /// list, Movies' chips kept the focus (once Continue Watching and My List had left the collection view).
+    private let chipsExitGuide = UIFocusGuide()
 
     private static let posterSize = CGSize(width: Theme.posterWidth, height: Theme.posterWidth / Theme.posterAspect)
     private static let titleKind = "title"
@@ -76,6 +79,17 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         collectionView.prefetchDataSource = self
         collectionView.remembersLastFocusedIndexPath = true
         view.addSubview(collectionView)
+
+        // In the gap between the chips and the next section, across the whole width.
+        chipsExitGuide.isEnabled = false
+        collectionView.addLayoutGuide(chipsExitGuide)
+        NSLayoutConstraint.activate([
+            chipsExitGuide.leadingAnchor.constraint(equalTo: collectionView.frameLayoutGuide.leadingAnchor),
+            chipsExitGuide.trailingAnchor.constraint(equalTo: collectionView.frameLayoutGuide.trailingAnchor),
+            chipsExitGuide.topAnchor.constraint(equalTo: collectionView.contentLayoutGuide.topAnchor,
+                                                constant: Self.chipsTop + Self.chipsHeight),
+            chipsExitGuide.heightAnchor.constraint(equalToConstant: 20),
+        ])
 
         let chipsRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { [weak self] cell, _, _ in
             guard let self else { return }
@@ -188,10 +202,13 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         .init(widthDimension: .absolute(posterSize.width), heightDimension: .absolute(posterSize.height + 90))
     }
 
+    private static let chipsTop: CGFloat = 20
+    private static let chipsHeight: CGFloat = 110
+
     private static func chipsSection() -> NSCollectionLayoutSection {
-        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(110))
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(chipsHeight))
         let section = NSCollectionLayoutSection(group: .horizontal(layoutSize: size, subitems: [.init(layoutSize: size)]))
-        section.contentInsets.top = 20
+        section.contentInsets.top = chipsTop
         return section
     }
 
@@ -234,6 +251,50 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
         // The hosted SwiftUI buttons (chips, posters) take the focus, not their cells.
         false
+    }
+
+    // MARK: Focus
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        guard let chipsCell, let focused = context.nextFocusedItem,
+              let anchor = viewAncestor(of: focused, inside: chipsCell) else {
+            chipsExitGuide.isEnabled = false
+            return
+        }
+        let target = cellBelowChips(nearestTo: anchor)
+        chipsExitGuide.preferredFocusEnvironments = target.map { [$0 as UIFocusEnvironment] } ?? []
+        chipsExitGuide.isEnabled = target != nil
+    }
+
+    /// The first view holding `item` (itself, for a view), when it sits in `container`; nil elsewhere. SwiftUI's
+    /// focusable items aren't always views.
+    private func viewAncestor(of item: UIFocusEnvironment, inside container: UIView) -> UIView? {
+        var environment: UIFocusEnvironment? = item
+        while let current = environment {
+            if let view = current as? UIView { return view.isDescendant(of: container) ? view : nil }
+            environment = current.parentFocusEnvironment
+        }
+        return nil
+    }
+
+    private var chipsCell: UICollectionViewCell? {
+        dataSource.indexPath(for: Self.chipsRow).flatMap(collectionView.cellForItem(at:))
+    }
+
+    /// The shown cell of the section under the chips closest to `view` horizontally (its posters take the focus).
+    private func cellBelowChips(nearestTo view: UIView) -> UICollectionViewCell? {
+        guard let chipsSection = dataSource.indexPath(for: Self.chipsRow)?.section else { return nil }
+        let midX = view.convert(view.bounds, to: collectionView).midX
+        return collectionView.indexPathsForVisibleItems
+            .filter { $0.section == chipsSection + 1 }
+            .compactMap(collectionView.cellForItem(at:))
+            // Rows that scroll sideways keep their cells in a scroll view of their own: compare in ours.
+            .min { abs(centerX($0) - midX) < abs(centerX($1) - midX) }
+    }
+
+    private func centerX(_ cell: UICollectionViewCell) -> CGFloat {
+        cell.convert(cell.bounds, to: collectionView).midX
     }
 
     // MARK: Prefetching
