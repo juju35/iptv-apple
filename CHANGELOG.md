@@ -4,8 +4,8 @@
 
 ### Fixed
 - Apple TV, Films : dans une liste (une catégorie choisie), la flèche bas restait bloquée sur les catégories et
-  n'atteignait pas les affiches. Elle mène maintenant à l'affiche la plus proche en dessous, dans Films comme dans
-  Séries.
+  n'atteignait pas les affiches. Retirer les rangées Reprendre et Ma liste de la grille coinçait le focus ; elles y
+  restent désormais, vides et sans place, comme pour Séries quand elles n'y figurent pas.
 
 ## 1.17.2
 

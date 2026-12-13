@@ -58,9 +58,6 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     private var chips = AnyView(EmptyView())
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Row>!
-    /// Under the chips, on while they have the focus: down leads to the nearest poster of the next section. In a
-    /// list, Movies' chips kept the focus (once Continue Watching and My List had left the collection view).
-    private let chipsExitGuide = UIFocusGuide()
 
     private static let posterSize = CGSize(width: Theme.posterWidth, height: Theme.posterWidth / Theme.posterAspect)
     private static let titleKind = "title"
@@ -79,17 +76,6 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         collectionView.prefetchDataSource = self
         collectionView.remembersLastFocusedIndexPath = true
         view.addSubview(collectionView)
-
-        // In the gap between the chips and the next section, across the whole width.
-        chipsExitGuide.isEnabled = false
-        collectionView.addLayoutGuide(chipsExitGuide)
-        NSLayoutConstraint.activate([
-            chipsExitGuide.leadingAnchor.constraint(equalTo: collectionView.frameLayoutGuide.leadingAnchor),
-            chipsExitGuide.trailingAnchor.constraint(equalTo: collectionView.frameLayoutGuide.trailingAnchor),
-            chipsExitGuide.topAnchor.constraint(equalTo: collectionView.contentLayoutGuide.topAnchor,
-                                                constant: Self.chipsTop + Self.chipsHeight),
-            chipsExitGuide.heightAnchor.constraint(equalToConstant: 20),
-        ])
 
         let chipsRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { [weak self] cell, _, _ in
             guard let self else { return }
@@ -140,7 +126,9 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
             || new.favorites.map(\.id) != old.favorites.map(\.id)
         if structureChanged {
             snapshot = NSDiffableDataSourceSnapshot()
-            snapshot.appendSections([.chips])
+            // Always the same sections, Continue Watching and My List left empty in a list: removing those sideways
+            // rows (Movies, where they had titles) left the focus stuck on the chips, down no longer reached the posters.
+            snapshot.appendSections([.chips, .continueWatching, .favorites, .posters])
             snapshot.appendItems([Self.chipsRow])
             append(new.continueWatching.map(\.item.id), to: .continueWatching, seeAll: true, in: &snapshot)
             append(new.favorites.map(\.id), to: .favorites, seeAll: true, in: &snapshot)
@@ -174,7 +162,6 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     private func append(_ ids: [String], to section: Section, seeAll: Bool = false,
                         in snapshot: inout NSDiffableDataSourceSnapshot<Section, Row>) {
         guard !ids.isEmpty else { return }
-        snapshot.appendSections([section])
         // Duplicate ids would crash the diffable data source.
         var seen = Set<String>()
         var unique = ids.filter { seen.insert($0).inserted }
@@ -187,10 +174,14 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
 
     private func layout() -> UICollectionViewCompositionalLayout {
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
-        configuration.interSectionSpacing = 50
+        // The gap between sections is each section's top inset: an empty section takes no room.
+        configuration.interSectionSpacing = 0
         return UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
-            switch self?.dataSource.sectionIdentifier(for: index) {
+            let section = self?.dataSource.sectionIdentifier(for: index)
+            return switch section {
             case .chips: Self.chipsSection()
+            case .continueWatching where self?.content.continueWatching.isEmpty ?? true: Self.emptyRowSection()
+            case .favorites where self?.content.favorites.isEmpty ?? true: Self.emptyRowSection()
             case .continueWatching, .favorites: Self.rowSection()
             default: Self.gridSection(width: environment.container.effectiveContentSize.width)
             }
@@ -198,17 +189,16 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     }
 
     private static let inset: CGFloat = 40
+    /// The gap above a row or the grid (50, the former spacing between sections, plus their own 20).
+    private static let sectionTop: CGFloat = 70
     private static var cellSize: NSCollectionLayoutSize {
         .init(widthDimension: .absolute(posterSize.width), heightDimension: .absolute(posterSize.height + 90))
     }
 
-    private static let chipsTop: CGFloat = 20
-    private static let chipsHeight: CGFloat = 110
-
     private static func chipsSection() -> NSCollectionLayoutSection {
-        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(chipsHeight))
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(110))
         let section = NSCollectionLayoutSection(group: .horizontal(layoutSize: size, subitems: [.init(layoutSize: size)]))
-        section.contentInsets.top = chipsTop
+        section.contentInsets.top = 20
         return section
     }
 
@@ -218,12 +208,21 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         let section = NSCollectionLayoutSection(group: group)
         section.orthogonalScrollingBehavior = .continuous
         section.interGroupSpacing = LockupMetrics.rowSpacing
-        section.contentInsets = NSDirectionalEdgeInsets(top: 20, leading: inset, bottom: 0, trailing: inset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: sectionTop, leading: inset, bottom: 0, trailing: inset)
         let title = NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(50)),
             elementKind: titleKind, alignment: .top)
         title.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
         section.boundarySupplementaryItems = [title]
+        return section
+    }
+
+    /// Continue Watching or My List with nothing to show (in a list): no title, no room, but still a sideways row,
+    /// so its section keeps the same kind.
+    private static func emptyRowSection() -> NSCollectionLayoutSection {
+        let group = NSCollectionLayoutGroup.horizontal(layoutSize: cellSize, subitems: [.init(layoutSize: cellSize)])
+        let section = NSCollectionLayoutSection(group: group)
+        section.orthogonalScrollingBehavior = .continuous
         return section
     }
 
@@ -236,7 +235,7 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         group.interItemSpacing = .fixed(spacing)
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = LockupMetrics.gridRowSpacing
-        section.contentInsets = NSDirectionalEdgeInsets(top: 20, leading: inset, bottom: 60, trailing: inset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: sectionTop, leading: inset, bottom: 60, trailing: inset)
         return section
     }
 
@@ -251,50 +250,6 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
         // The hosted SwiftUI buttons (chips, posters) take the focus, not their cells.
         false
-    }
-
-    // MARK: Focus
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        guard let chipsCell, let focused = context.nextFocusedItem,
-              let anchor = viewAncestor(of: focused, inside: chipsCell) else {
-            chipsExitGuide.isEnabled = false
-            return
-        }
-        let target = cellBelowChips(nearestTo: anchor)
-        chipsExitGuide.preferredFocusEnvironments = target.map { [$0 as UIFocusEnvironment] } ?? []
-        chipsExitGuide.isEnabled = target != nil
-    }
-
-    /// The first view holding `item` (itself, for a view), when it sits in `container`; nil elsewhere. SwiftUI's
-    /// focusable items aren't always views.
-    private func viewAncestor(of item: UIFocusEnvironment, inside container: UIView) -> UIView? {
-        var environment: UIFocusEnvironment? = item
-        while let current = environment {
-            if let view = current as? UIView { return view.isDescendant(of: container) ? view : nil }
-            environment = current.parentFocusEnvironment
-        }
-        return nil
-    }
-
-    private var chipsCell: UICollectionViewCell? {
-        dataSource.indexPath(for: Self.chipsRow).flatMap(collectionView.cellForItem(at:))
-    }
-
-    /// The shown cell of the section under the chips closest to `view` horizontally (its posters take the focus).
-    private func cellBelowChips(nearestTo view: UIView) -> UICollectionViewCell? {
-        guard let chipsSection = dataSource.indexPath(for: Self.chipsRow)?.section else { return nil }
-        let midX = view.convert(view.bounds, to: collectionView).midX
-        return collectionView.indexPathsForVisibleItems
-            .filter { $0.section == chipsSection + 1 }
-            .compactMap(collectionView.cellForItem(at:))
-            // Rows that scroll sideways keep their cells in a scroll view of their own: compare in ours.
-            .min { abs(centerX($0) - midX) < abs(centerX($1) - midX) }
-    }
-
-    private func centerX(_ cell: UICollectionViewCell) -> CGFloat {
-        cell.convert(cell.bounds, to: collectionView).midX
     }
 
     // MARK: Prefetching
