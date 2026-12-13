@@ -131,6 +131,10 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
             snapshot.reconfigureItems(snapshot.itemIdentifiers)
         }
         dataSource.apply(snapshot, animatingDifferences: false)
+        // Another list (or search): back to the top of the grid.
+        if !old.items.isEmpty, new.items.map(\.id) != old.items.map(\.id) {
+            collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        }
     }
 
     /// Home's poster (or the "See All" tile) for a row, lifted while its cell has the focus.
