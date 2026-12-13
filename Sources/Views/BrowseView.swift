@@ -89,16 +89,23 @@ struct BrowseView: View {
     @ViewBuilder
     private var content: some View {
         #if os(tvOS)
-        // A UIKit collection view: SwiftUI grids crawled through thousands of posters on Apple TV.
+        // The lists in a column beside the posters, as in Live TV. The posters are a UIKit collection view:
+        // SwiftUI grids crawled through thousands of them on Apple TV.
         let isNarrowed = !search.isEmpty || selectedCategory != nil
-        TVPosterGrid(items: filtered, continueWatching: isNarrowed ? [] : store.continueWatching(kind),
-                     favorites: isNarrowed ? [] : store.favorites(kind), onSelect: { selectedItem = $0 },
-                     onSeeAll: { section in
-                         seeAll = section == .continueWatching
-                             ? .continueWatching(store.continueWatching(kind).map(\.item), kind: kind)
-                             : .myList(store.favorites(kind), kind: kind)
-                     },
-                     chips: { CategoryChips(options: categoryOptions, selection: $selectedCategory) })
+        HStack(spacing: 0) {
+            CategorySidebar(options: categoryOptions, selection: $selectedCategory)
+                .frame(width: Theme.sidebarWidth)
+                .focusSection()
+            Divider().overlay(.white.opacity(0.08))
+            TVPosterGrid(items: filtered, continueWatching: isNarrowed ? [] : store.continueWatching(kind),
+                         favorites: isNarrowed ? [] : store.favorites(kind), onSelect: { selectedItem = $0 },
+                         onSeeAll: { section in
+                             seeAll = section == .continueWatching
+                                 ? .continueWatching(store.continueWatching(kind).map(\.item), kind: kind)
+                                 : .myList(store.favorites(kind), kind: kind)
+                         })
+                .focusSection()
+        }
         .ignoresSafeArea(edges: .bottom)
         #else
         ScrollView {
