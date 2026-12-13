@@ -70,7 +70,9 @@ final class TVPosterGridController: UIViewController, UICollectionViewDelegate,
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.prefetchDataSource = self
-        collectionView.remembersLastFocusedIndexPath = true
+        // No memory of the last focused position: after a list replaced the whole catalog it pointed at a poster
+        // that was gone, and the focus no longer entered the grid.
+        collectionView.remembersLastFocusedIndexPath = false
         view.addSubview(collectionView)
 
         let posterRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Row> { [weak self] cell, _, row in
