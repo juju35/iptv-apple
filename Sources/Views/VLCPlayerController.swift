@@ -90,9 +90,12 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
     /// Subtitles off in Settings: any track VLC still turns on (some streams' own) is turned off, until the user
     /// picks one from the menu.
     @ObservationIgnored private var subtitlesUserChosen = false
+    /// The system's Now Playing, which the VLC engine has to feed itself.
+    @ObservationIgnored let nowPlaying = SystemNowPlaying()
 
     /// `muted`: a silent preview (Live TV's channel panel), which leaves the audio session alone.
     func start(_ request: PlaybackRequest, muted: Bool = false) {
+        if !muted { beginNowPlaying(request) }
         startTask?.cancel()
         startTask = Task {
             #if !os(macOS)
@@ -153,6 +156,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
     func stop() {
         guard !isStopping else { return }
         isStopping = true
+        nowPlaying.end()
         startTask?.cancel()
         scrubCommit?.cancel()
         reconnectTask?.cancel()
@@ -168,6 +172,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
     }
 
     func togglePlayPause() {
+        nowPlaying.lastToggle = .now
         stall.progressed()
         if reopensOnResume, let current {
             play(current.url, request: current.request, muted: current.muted)
@@ -226,14 +231,6 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
     }
 
     // MARK: - Tracks
-
-    /// What the player's audio and subtitles menu shows and switches.
-    var trackChoice: TrackChoice {
-        TrackChoice(audio: audioTracks, subtitles: subtitleTracks,
-                    currentAudio: currentAudioTrack, currentSubtitle: currentSubtitleTrack,
-                    selectAudio: { [weak self] in self?.selectAudioTrack($0) },
-                    selectSubtitle: { [weak self] in self?.selectSubtitleTrack($0) })
-    }
 
     func selectAudioTrack(_ index: Int) {
         player.currentAudioTrackIndex = Int32(index)
@@ -303,6 +300,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
         let state = player.state
         isPlaying = player.isPlaying
         isSeekable = player.isSeekable
+        updateNowPlaying()
         switch state {
         case .opening, .buffering:
             isBuffering = true
@@ -390,6 +388,17 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
             elapsedText = String(localized: "LIVE")
             remainingText = ""
         }
+        updateNowPlaying()
+    }
+}
+
+extension VLCPlayerController {
+    /// What the player's audio and subtitles menu shows and switches.
+    var trackChoice: TrackChoice {
+        TrackChoice(audio: audioTracks, subtitles: subtitleTracks,
+                    currentAudio: currentAudioTrack, currentSubtitle: currentSubtitleTrack,
+                    selectAudio: { [weak self] in self?.selectAudioTrack($0) },
+                    selectSubtitle: { [weak self] in self?.selectSubtitleTrack($0) })
     }
 }
 

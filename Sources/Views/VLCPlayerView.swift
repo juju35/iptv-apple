@@ -63,6 +63,7 @@ struct VLCVideoSurface: UIViewRepresentable {
 /// VLC-backed player with minimal transport controls, used for containers AVFoundation can't play.
 struct VLCPlayerView: View {
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var guide: EPGStore
     @Environment(\.dismiss) private var dismissPresentation
     @Environment(\.closePlayer) private var closePlayer
     let request: PlaybackRequest
@@ -95,6 +96,13 @@ struct VLCPlayerView: View {
                 saveProgress()
             }
         }
+        .task {
+            // The programme on now changes while the channel plays.
+            while !Task.isCancelled {
+                await describeNowPlaying()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
         .onDisappear {
             hideControlsTask?.cancel()
             saveProgress()
@@ -116,6 +124,17 @@ struct VLCPlayerView: View {
     private func saveProgress() {
         guard let context = request.progress, let sample = controller.progressSample else { return }
         store.recordProgress(context, position: sample.position, duration: sample.duration)
+    }
+
+    /// The episode, or the live channel's programme with its poster, for the system's Now Playing.
+    private func describeNowPlaying() async {
+        let programme = request.channel.flatMap { guide.current(for: $0)?.title }
+        var artwork = [request.artworkURL, request.fallbackArtworkURL].compactMap { $0 }
+        if let programme, let poster = await TitleExtrasLoader.load(programme: programme)?.posterURL {
+            artwork.insert(poster, at: 0)
+        }
+        guard !Task.isCancelled else { return }
+        controller.nowPlaying.describe(subtitle: programme ?? request.subtitle, artworkURLs: artwork)
     }
 
     // MARK: Layouts

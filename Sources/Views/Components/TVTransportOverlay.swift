@@ -209,6 +209,7 @@ struct TVTransportOverlay: View {
     }
 
     private func togglePlayback() {
+        guard !controller.wasJustToggledRemotely else { return }
         controller.commitScrub()
         controller.togglePlayPause()
         show()

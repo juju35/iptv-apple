@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18.1
+
+### Fixed
+- Télécommande de l'iPhone, centre de contrôle et écran verrouillé : le direct, les films et les séries lus par VLC
+  y affichent leur titre, le programme ou l'épisode, leur vignette et leur progression, avec lecture, pause, ±10 s
+  et déplacement dans la vidéo.
+
 ## 1.18.0
 
 ### Changed
