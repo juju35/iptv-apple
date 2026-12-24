@@ -72,6 +72,9 @@ struct AudioSyncSection: View {
             if delay != 0 {
                 Button("No offset") { delay = 0 }
             }
+            #if !os(macOS)
+            AudioLatencyRows()
+            #endif
         } header: {
             Text("Playback")
         } footer: {

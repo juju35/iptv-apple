@@ -28,7 +28,7 @@ final class PlayerController {
 
     /// `subtitle`: the episode, or the programme on now for a live channel (AVKit's second title line).
     func start(_ request: PlaybackRequest, subtitle: String? = nil) {
-        #if os(iOS)
+        #if !os(macOS)
         // Activating the session synchronously on the main thread is flagged as a hang risk; do it off-main.
         Task.detached(priority: .userInitiated) {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)

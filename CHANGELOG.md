@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.18.1
+
+### Fixed
+- Télécommande de l'iPhone, centre de contrôle et écran verrouillé : le direct, les films et les séries lus par VLC
+  y affichent leur titre, le programme ou l'épisode, leur vignette et leur progression, avec lecture, pause, ±10 s
+  et déplacement dans la vidéo.
+- Synchro audio avec VLC (HomePod, AirPlay, Bluetooth) : la latence de la sortie au-delà de 1 s, que VLC ignore, est
+  compensée, et une latence annoncée ou modifiée après le début de la lecture est prise en compte.
+
+### Added
+- Réglages › Lecture (iPhone, iPad, Apple TV) : la latence annoncée par la sortie audio à la dernière lecture avec
+  VLC, et la correction automatique appliquée.
+
 ## 1.18.0
 
 ### Changed

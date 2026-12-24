@@ -22,6 +22,7 @@ Multiple providers can be configured; switch the active one in Settings.
 - Audio languages and subtitles: preferred audio and subtitle languages in Settings, picked when a stream starts (both engines); the player's audio & subtitles menu switches track while watching and the choice becomes the next videos' language (system player menu, VLC controls, iPhone Duo controls, Select held on Apple TV with VLC)
 - Provider form with connection test and automatic MAC formatting/validation
 - Providers synced across devices via iCloud Key-Value Store (UserDefaults fallback; active provider stays per-device)
+- Now Playing on both engines: title, programme or episode, artwork and progress on the iPhone's Apple TV remote, in Control Center and on the lock screen, with play/pause, ±10 s and seeking
 - iPhone Duo fold-aware player (iOS 27.1+), on both the system and VLC engines: half-fold the device during playback and the layout follows the fold's reserved division region — laptop/tabletop (horizontal fold): video above, playback controls (play/pause, ±10 s, scrubber, LIVE badge) below; book (vertical fold): video and controls side by side
 - Demo from the welcome screen (Try the demo): made-up catalog, Apple's sample stream, nothing saved
 - Providers and settings synced through iCloud; no account, no analytics, no tracking ([privacy policy](PRIVACY.md))
