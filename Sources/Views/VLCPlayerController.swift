@@ -81,7 +81,11 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
             applyAudioDelay()
         }
     }
-    @ObservationIgnored private var delayApplied = false
+    @ObservationIgnored var delayApplied = false
+    #if !os(macOS)
+    /// The part of the output's latency VLC doesn't make up for.
+    @ObservationIgnored let latencyCorrection = AudioLatencyCorrection()
+    #endif
     /// The stream's audio and subtitle tracks (VLC's indexes), read again whenever VLC finds a new one.
     private(set) var audioTracks: [PlayerTrack] = []
     private(set) var subtitleTracks: [PlayerTrack] = []
@@ -146,6 +150,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
         if request.channel != nil { watchLiveStream() }
         player.media = media
         delayApplied = false
+        prepareLatencyCorrection()
         // The host only: Xtream stream URLs carry the account's username and password.
         debugLog("[VLC] playing a stream from \(url.host ?? "?")")
         player.play()
@@ -157,6 +162,9 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
         guard !isStopping else { return }
         isStopping = true
         nowPlaying.end()
+        #if !os(macOS)
+        latencyCorrection.end()
+        #endif
         startTask?.cancel()
         scrubCommit?.cancel()
         reconnectTask?.cancel()
@@ -288,13 +296,6 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
         MainActor.assumeIsolated { syncTime() }
     }
 
-    /// VLC takes the offset per stream, in microseconds, and only once the stream has started.
-    private func applyAudioDelay() {
-        guard player.isPlaying else { return }
-        player.currentAudioPlaybackDelay = audioDelay * 1000
-        delayApplied = true
-    }
-
     private func syncState() {
         if !delayApplied { applyAudioDelay() }
         let state = player.state
@@ -309,6 +310,8 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
             isBuffering = false
             if reconnect == .awaitingOpen { reconnect = .none }
             syncTracks()
+            // Not for Live TV's silent preview.
+            if current?.muted == false { startLatencyCorrection() }
         case .error:
             streamFailed()
         case .ended, .stopped:
@@ -389,16 +392,6 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate {
             remainingText = ""
         }
         updateNowPlaying()
-    }
-}
-
-extension VLCPlayerController {
-    /// What the player's audio and subtitles menu shows and switches.
-    var trackChoice: TrackChoice {
-        TrackChoice(audio: audioTracks, subtitles: subtitleTracks,
-                    currentAudio: currentAudioTrack, currentSubtitle: currentSubtitleTrack,
-                    selectAudio: { [weak self] in self?.selectAudioTrack($0) },
-                    selectSubtitle: { [weak self] in self?.selectSubtitleTrack($0) })
     }
 }
 
